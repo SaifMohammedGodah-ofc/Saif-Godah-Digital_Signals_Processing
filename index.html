@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Noise removal lab</title>
+<meta name="claude:search" content="An interactive digital signal processing lab that removes noise from audio. Start from a noisy piano recording, or add mains hum, fan noise or hiss to your own audio file, then clean it with a zero-phase notch filter, spectral subtraction and a Wiener filter. Compare spectrograms, average spectra and SNR before and after, and play every version. A DSP noise-reduction demo in a grey, black and orange instrument-panel style.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#e9eaec,#141517);--pan:light-dark(#f7f7f8,#1d1f22);--ink:light-dark(#0c0d0e,#eceef0);--mut:light-dark(#585c63,#9ea3ab);--ln:light-dark(#c6c8ce,#363940);--acc:#ff4f00;--ref:light-dark(#2557d6,#7aa2ff);--on:light-dark(#fff,#0c0d0e)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Geist,system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(18px,2.6vw,36px);padding-left:max(3vw,16px);padding-right:max(3vw,16px)}
+h1,h2,h3{font-weight:500;line-height:1.05;margin:0}
+button,input,select{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.mono{font-family:'Geist Mono',ui-monospace,monospace}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+
+<style>
+header h1{font-size:clamp(32px,5vw,48px)}
+header p{color:var(--mut);margin:8px 0 0;max-width:68ch}
+.hero{display:flex;flex-wrap:wrap;align-items:end;gap:16px 28px;margin-top:20px}
+.hero span{display:block;font-size:14px;color:var(--mut)}
+.hero b{font-size:clamp(40px,6vw,64px);font-weight:500;line-height:1;font-variant-numeric:tabular-nums}
+#sout{color:var(--acc)}
+.arrow{font-size:36px;color:var(--mut);padding-bottom:6px}
+.gain{background:var(--acc);color:#fff;border-radius:999px;padding:6px 16px;font-size:20px;font-weight:500;margin-bottom:6px}
+#find{color:var(--ink);font-size:17px;margin-top:14px}
+#err{color:var(--acc);font-weight:500}
+</style>
+<header class="band">
+<h1>Noise removal lab</h1>
+<p>Add noise to a signal, then remove it with a notch filter and two frequency-domain methods. Compare the spectrograms and the signal-to-noise ratio, and listen to every version.</p>
+<div class="hero">
+<div><span id="lin">Input SNR</span><b id="sin">–</b></div><div class="arrow" aria-hidden="true">→</div>
+<div><span id="lout">Output SNR</span><b id="sout">–</b></div><div class="gain" id="sgain"></div>
+</div>
+<p id="find"></p><p id="err"></p>
+</header>
+
+<style>
+.app{display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:1000px){.app{grid-template-columns:330px minmax(0,1fr)}aside{position:sticky;top:12px;max-height:calc(100vh - 24px);overflow:auto}}
+aside{display:grid;gap:12px;align-content:start}
+.box{background:var(--pan);border-radius:14px;padding:16px}
+.box h2{font-size:17px;margin-bottom:10px}
+.fld{display:grid;gap:4px;margin-top:10px}
+.fld label,.lbl{font-size:13px;color:var(--mut);display:flex;justify-content:space-between;gap:8px}
+.fld output{color:var(--ink);font-variant-numeric:tabular-nums}
+select,input[type=file]{min-height:44px;border:1px solid var(--ln);border-radius:8px;background:var(--bg);padding:0 10px;font-size:16px;width:100%}
+input[type=file]{padding:9px 10px;font-size:14px}
+input[type=range]{width:100%;accent-color:var(--acc);height:28px}
+.chk{display:flex;flex-wrap:wrap;gap:6px}
+.chk label{display:flex;align-items:center;gap:6px;min-height:40px;padding:0 12px;border:1px solid var(--ln);border-radius:999px;font-size:14px;cursor:pointer}
+.chk input{accent-color:var(--acc);width:18px;height:18px}
+.seg{display:flex;border:1px solid var(--ln);border-radius:10px;overflow:hidden}
+.seg label{flex:1;text-align:center;min-height:44px;display:grid;place-items:center;font-size:14px;cursor:pointer;border-left:1px solid var(--ln)}
+.seg label:first-child{border-left:0}
+.seg input{position:absolute;opacity:0;pointer-events:none}
+.seg label:has(input:checked){background:var(--ink);color:var(--bg)}
+.seg label:has(input:focus-visible){outline:2px solid var(--acc);outline-offset:-2px}
+.note{font-size:13px;color:var(--mut);margin:8px 0 0}
+#nresp{width:100%;height:150px;display:block;margin-top:8px}
+.dim{opacity:.4}
+</style>
+<div class="band app" style="padding-top:0">
+<aside>
+<div class="box"><h2>Signal and noise</h2>
+<div class="fld"><label for="src">Source</label><select id="src"><option value="piano">Noisy piano sample</option><option value="file">My audio file</option></select></div>
+<div class="fld" id="filebox" hidden><label for="file">Audio file (first 20 s are used)</label><input id="file" type="file" accept="audio/*">
+<label class="lbl" style="margin-top:6px"><span><input id="addn" type="checkbox" checked style="accent-color:var(--acc)"> Add synthetic noise to it</span></label>
+<p class="note">Turn this off for a recording that is already noisy. Start it with half a second of background only, so the noise can be measured.</p></div>
+<p class="note" id="pnote" hidden>This sample already has its noise mixed in, so the noise controls don't apply. Its clean version is kept, so the SNR is exact.</p>
+<div id="nbox">
+<div class="fld"><span class="lbl">Noise to add</span><div class="chk"><label><input type="checkbox" id="nh" checked> 50 Hz hum</label><label><input type="checkbox" id="nf" checked> Fan rumble</label><label><input type="checkbox" id="nw"> Hiss</label></div></div>
+<div class="fld"><label for="snr">Input SNR <output id="o-snr"></output></label><input id="snr" type="range" min="-5" max="20" step="1" value="5"></div>
+</div></div>
+
+<div class="box"><h2>1 · Notch filter</h2>
+<label class="lbl"><span><input id="notch" type="checkbox" checked style="accent-color:var(--acc)"> Remove mains hum and its harmonics</span></label>
+<div class="fld"><span class="lbl">Mains frequency</span><div class="seg"><label><input type="radio" name="mains" value="50" checked>50 Hz</label><label><input type="radio" name="mains" value="60">60 Hz</label></div></div>
+<div class="fld"><label for="harm">Harmonics notched <output id="o-harm"></output></label><input id="harm" type="range" min="1" max="8" value="5"></div>
+<div class="fld"><label for="q">Sharpness Q <output id="o-q"></output></label><input id="q" type="range" min="4" max="60" value="40"></div>
+<svg id="nresp" role="img" aria-label="Notch filter frequency response"></svg>
+</div>
+
+<div class="box"><h2>2 · Frequency-domain method</h2>
+<div class="seg"><label><input type="radio" name="meth" value="none">None</label><label><input type="radio" name="meth" value="ss">Spectral sub.</label><label><input type="radio" name="meth" value="wf" checked>Wiener</label></div>
+<div class="fld"><label for="lead">Noise estimate from first <output id="o-lead"></output></label><input id="lead" type="range" min="100" max="600" step="50" value="400"></div>
+<div id="ssbox"><div class="fld"><label for="alpha">Over-subtraction α <output id="o-alpha"></output></label><input id="alpha" type="range" min="1" max="5" step="0.25" value="2"></div>
+<div class="fld"><label for="beta">Spectral floor β <output id="o-beta"></output></label><input id="beta" type="range" min="0.002" max="0.1" step="0.002" value="0.02"></div></div>
+<div id="wfbox"><div class="fld"><label for="dd">Smoothing a <output id="o-dd"></output></label><input id="dd" type="range" min="0.8" max="0.995" step="0.005" value="0.98"></div>
+<div class="fld"><label for="gmin">Minimum gain <output id="o-gmin"></output></label><input id="gmin" type="range" min="0.01" max="0.3" step="0.01" value="0.05"></div></div>
+<p class="note">Frames of 32 ms (512 samples at 16 kHz), 50% overlap, square-root Hann window.</p>
+</div>
+</aside>
+
+<style>
+main{display:grid;gap:12px;align-content:start}
+.sc{background:var(--pan);border-radius:14px;padding:14px 16px 16px}
+.sch{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px}
+.sch h3{font-size:19px}
+.sch small{color:var(--mut);font-size:13px;display:block;margin-top:3px}
+.pb{display:flex;gap:6px;flex-wrap:wrap}
+.pb button{min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--ln);background:var(--bg);cursor:pointer;font-size:15px}
+.pb button.go{border-color:var(--acc);color:var(--acc)}
+canvas{display:block;width:100%}
+.wv{height:46px}
+.sp{height:clamp(170px,24vh,240px);border-radius:8px;background:#0b0b0d;margin-top:6px}
+</style>
+<main>
+<div class="sc"><div class="sch"><div><h3>Noisy input</h3><small id="srcname"></small></div><div class="pb"><button data-play="noisy">Play</button></div></div><canvas class="wv" id="w-noisy"></canvas><canvas class="sp" id="c-noisy"></canvas></div>
+<div class="sc"><div class="sch"><div><h3 id="outname">Cleaned output</h3><small>Same colour scale as the input, so darker means quieter.</small></div><div class="pb"><button data-play="out">Play</button><button data-play="diff">Play what was removed</button></div></div><canvas class="wv" id="w-out"></canvas><canvas class="sp" id="c-out"></canvas></div>
+<div class="sc" id="refcard"><div class="sch"><div><h3>Clean reference</h3><small>The signal before noise was added. SNR is measured against it.</small></div><div class="pb"><button data-play="clean">Play</button></div></div><canvas class="wv" id="w-clean"></canvas><canvas class="sp" id="c-clean"></canvas></div>
+</main>
+</div>
+
+<style>
+.sec{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr))}
+.sec .box h2{font-size:clamp(20px,2.4vw,26px);margin-bottom:6px}
+#spec{width:100%;height:280px;display:block;margin-top:10px}
+svg text{font:12px Geist,system-ui,sans-serif;fill:var(--mut)}
+svg .gl{stroke:var(--ln)}
+svg path{fill:none;stroke-width:2;stroke-linejoin:round}
+.rng{display:flex;gap:6px;margin-top:10px}
+.rng button{min-height:40px;padding:0 14px;border-radius:999px;border:1px solid var(--ln);background:transparent;cursor:pointer;font-size:14px}
+.rng button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.bars{display:grid;gap:8px;margin-top:14px}
+.row{display:grid;grid-template-columns:minmax(0,13em) minmax(0,1fr) 5.5em;gap:10px;align-items:center;font-size:14px}
+.row i{display:block;height:22px;border-radius:5px;background:var(--mut);opacity:.45}
+.row.sel i{background:var(--acc);opacity:1}
+.row.sel{font-weight:500}
+.row b{font-weight:500;text-align:end;font-variant-numeric:tabular-nums}
+@media(max-width:600px){.row{grid-template-columns:minmax(0,1fr) 5em}.row i{grid-column:1/-1;grid-row:2}}
+</style>
+<section class="band sec" style="padding-top:0">
+<div class="box"><h2>Average spectrum</h2><p class="note" id="specnote">Zoom to 0–600 Hz to see the hum lines at 50, 100, 150 Hz and what the notch does to them.</p>
+<div class="rng"><button id="r-full" aria-pressed="false">0–8 kHz</button><button id="r-low" aria-pressed="true">0–600 Hz</button></div>
+<svg id="spec" role="img" aria-label="Average power spectrum before and after cleaning"></svg></div>
+<div class="box"><h2 id="cmpt">Which method helps most</h2><p class="note" id="cmpn"></p><div class="bars" id="bars"></div></div>
+</section>
+
+<style>
+.how{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));margin-top:14px}
+.how h3{font-size:17px;margin-bottom:6px}
+.how p{margin:0 0 8px;font-size:15px;color:var(--mut)}
+.how pre{font:13px/1.6 'Geist Mono',ui-monospace,monospace;background:var(--bg);padding:10px 12px;border-radius:8px;overflow-x:auto;margin:0;white-space:pre;color:var(--ink)}
+footer{color:var(--mut);font-size:13px}
+</style>
+<section class="band" style="padding-top:0"><div class="box">
+<h2 style="font-size:clamp(22px,2.6vw,30px)">How each step works</h2>
+<div class="how">
+<div><h3>Signal-to-noise ratio</h3><p>Power of the clean signal s over power of everything else in y, in decibels. Without a clean reference it is estimated from the noise-only lead-in.</p><pre>SNR = 10·log10( Σ s² / Σ (y − s)² )  dB</pre></div>
+<div><h3>1 · Notch filter (time domain)</h3><p>A second-order IIR filter with zeros on the unit circle at each hum frequency. It runs forwards then backwards, so it adds no phase delay.</p><pre>H(z) = (1 − 2cos ω₀ z⁻¹ + z⁻²)
+     / ((1+α) − 2cos ω₀ z⁻¹ + (1−α) z⁻²)
+α = sin ω₀ / 2Q,   ω₀ = 2π·f₀ / fs</pre></div>
+<div><h3>STFT and noise estimate</h3><p>The signal is cut into overlapping windowed frames and each is turned into a spectrum with the FFT. The noise power N̂(k) is the average over frames in the quiet lead-in.</p><pre>Y(m,k) = FFT( w · y[mH … mH+511] )
+N̂(k) = mean over lead-in of |Y(m,k)|²</pre></div>
+<div><h3>2a · Spectral subtraction</h3><p>Subtract the noise power from every bin, keep a small floor so bins never go negative, reuse the noisy phase, then rebuild with overlap-add.</p><pre>|Ŝ|² = max( |Y|² − α·N̂ ,  β·N̂ )</pre></div>
+<div><h3>2b · Wiener filter</h3><p>Each bin is scaled by a gain between 0 and 1 from its estimated SNR ξ. The decision-directed estimate smooths ξ over time, which reduces "musical noise".</p><pre>ξ = a·|Ŝ_prev|²/N̂ + (1−a)·max(|Y|²/N̂ − 1, 0)
+G = ξ / (1 + ξ),   Ŝ = G·Y</pre></div>
+</div></div></section>
+<footer class="band" style="padding-top:0">The default sample is an original synthesized piano piece with noise mixed in. Everything runs in your browser at 16 kHz; settings are remembered on this device.</footer>
+
+<script>
+{
+const $=s=>document.querySelector(s);
+const FS=16000,N=512,H=256,PAD=FS;
+const FFTS={};
+function getFFT(n){if(FFTS[n])return FFTS[n];const b=Math.log2(n),rev=new Uint32Array(n),C=new Float64Array(n/2),S=new Float64Array(n/2);
+ for(let i=0;i<n;i++){let r=0,x=i;for(let j=0;j<b;j++){r=(r<<1)|(x&1);x>>=1}rev[i]=r}
+ for(let i=0;i<n/2;i++){C[i]=Math.cos(2*Math.PI*i/n);S[i]=-Math.sin(2*Math.PI*i/n)}
+ return FFTS[n]=(re,im)=>{for(let i=0;i<n;i++){const j=rev[i];if(j>i){let t=re[i];re[i]=re[j];re[j]=t;t=im[i];im[i]=im[j];im[j]=t}}
+  for(let s=2;s<=n;s<<=1){const h=s>>1,st=n/s;for(let i=0;i<n;i+=s)for(let k=0;k<h;k++){const c=C[k*st],sn=S[k*st],a=i+k,q=a+h,tr=re[q]*c-im[q]*sn,ti=re[q]*sn+im[q]*c;re[q]=re[a]-tr;im[q]=im[a]-ti;re[a]+=tr;im[a]+=ti}}}}
+const WIN=Float64Array.from({length:N},(_,i)=>Math.sqrt(0.5-0.5*Math.cos(2*Math.PI*i/N)));
+
+function stft(x){const fft=getFFT(N),P=new Float64Array(x.length+2*N);P.set(x,N);const F=Math.floor((P.length-N)/H)+1,fr=[];
+ for(let f=0;f<F;f++){const re=new Float64Array(N),im=new Float64Array(N);for(let i=0;i<N;i++)re[i]=P[f*H+i]*WIN[i];fft(re,im);fr.push([re,im])}return{fr,len:x.length}}
+function istft(S){const fft=getFFT(N),out=new Float64Array(S.fr.length*H+N);
+ S.fr.forEach(([r0,i0],f)=>{const re=Float64Array.from(r0),im=i0.map(v=>-v);fft(re,im);for(let i=0;i<N;i++)out[f*H+i]+=re[i]/N*WIN[i]});
+ return Float32Array.from(out.subarray(N,N+S.len))}
+function applyGain(S,gf){return{len:S.len,fr:S.fr.map(([re,im],f)=>{const p=new Float64Array(N/2+1);for(let k=0;k<=N/2;k++)p[k]=re[k]*re[k]+im[k]*im[k];
+ const G=gf(f,p),r=new Float64Array(N),i=new Float64Array(N);for(let k=0;k<N;k++){const g=G[k<=N/2?k:N-k];r[k]=re[k]*g;i[k]=im[k]*g}return[r,i]})}}
+function noisePSD(S,ms){const M=Math.max(1,Math.floor(ms/1000*FS/H)-1),P=new Float64Array(N/2+1);let n=0;
+ for(let f=2;f<2+M&&f<S.fr.length;f++){const[re,im]=S.fr[f];for(let k=0;k<=N/2;k++)P[k]+=re[k]*re[k]+im[k]*im[k];n++}
+ for(let k=0;k<=N/2;k++)P[k]=P[k]/Math.max(n,1)+1e-12;return P}
+function specSub(x,o){const S=stft(x),Pn=noisePSD(S,o.lead);return istft(applyGain(S,(f,p)=>{const G=new Float64Array(p.length);
+ for(let k=0;k<p.length;k++){let s=p[k]-o.alpha*Pn[k];const fl=o.beta*Pn[k];if(s<fl)s=fl;G[k]=Math.min(1,Math.sqrt(s/(p[k]+1e-12)))}return G}))}
+function wiener(x,o){const S=stft(x),Pn=noisePSD(S,o.lead),prev=new Float64Array(N/2+1);return istft(applyGain(S,(f,p)=>{const G=new Float64Array(p.length);
+ for(let k=0;k<p.length;k++){const xi=o.dd*prev[k]/Pn[k]+(1-o.dd)*Math.max(p[k]/Pn[k]-1,0);let g=xi/(1+xi);if(g<o.gmin)g=o.gmin;G[k]=g;prev[k]=g*g*p[k]}return G}))}
+
+function biquad(x,b0,b1,b2,a1,a2){const y=new Float32Array(x.length);let x1=0,x2=0,y1=0,y2=0;
+ for(let i=0;i<x.length;i++){const v=b0*x[i]+b1*x1+b2*x2-a1*y1-a2*y2;x2=x1;x1=x[i];y2=y1;y1=v;y[i]=v}return y}
+function notchC(f0,Q){const w=2*Math.PI*f0/FS,al=Math.sin(w)/(2*Q),a0=1+al,c=Math.cos(w);return[1/a0,-2*c/a0,1/a0,-2*c/a0,(1-al)/a0]}
+function notch(x,o){let y=x;for(let h=1;h<=o.harm;h++){const f=o.mains*h;if(f>=FS/2)break;const c=notchC(f,o.q);y=biquad(y,...c);y=biquad(y.reverse(),...c).reverse()}return y}
+function magH(c,f){const w=2*Math.PI*f/FS,cr=Math.cos(w),ci=-Math.sin(w),c2=Math.cos(2*w),s2=-Math.sin(2*w);
+ const nr=c[0]+c[1]*cr+c[2]*c2,ni=c[1]*ci+c[2]*s2,dr=1+c[3]*cr+c[4]*c2,di=c[3]*ci+c[4]*s2;return Math.hypot(nr,ni)/Math.hypot(dr,di)}
+
+function rng(seed){return()=>{seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+const pow=x=>{let s=0;for(let i=0;i<x.length;i++)s+=x[i]*x[i];return s/x.length};
+function noiseOf(L,o){const r=rng(7),parts=[];
+ if(o.nh){const h=new Float32Array(L);for(let i=0;i<L;i++){const t=i/FS;let v=0;for(let k=1;k<=6;k++)v+=Math.sin(2*Math.PI*50*k*t+k)/k;h[i]=v}parts.push(h)}
+ if(o.nf){const h=new Float32Array(L);let y=0,z=0;for(let i=0;i<L;i++){y=0.985*y+0.015*(r()*2-1);z=0.9*z+0.1*y;h[i]=z*(1+0.15*Math.sin(2*Math.PI*2.5*i/FS))}parts.push(h)}
+ if(o.nw){const h=new Float32Array(L);for(let i=0;i<L;i++)h[i]=r()*2-1;parts.push(h)}
+ const out=new Float32Array(L);for(const p of parts){const g=1/Math.sqrt(pow(p)+1e-20);for(let i=0;i<L;i++)out[i]+=p[i]*g}return out}
+function mix(clean,o){const n=noiseOf(clean.length,o),k=Math.sqrt(pow(clean)/(pow(n)*10**(o.snr/10))),y=new Float32Array(clean.length);
+ for(let i=0;i<y.length;i++)y[i]=clean[i]+k*n[i];return y}
+function snrTrue(s,y){let a=0,b=0;for(let i=0;i<s.length;i++){a+=s[i]*s[i];const d=y[i]-s[i];b+=d*d}return 10*Math.log10(a/(b+1e-20))}
+function snrEst(y,ms){const L=Math.min(y.length,Math.round(ms/1000*FS));let pn=0;for(let i=0;i<L;i++)pn+=y[i]*y[i];pn/=Math.max(L,1);return 10*Math.log10(Math.max(pow(y)-pn,1e-15)/(pn+1e-20))}
+
+const ids=['snr','harm','q','lead','alpha','beta','dd','gmin'];
+const S={src:'piano',piano:null,file:null,filePad:null,fileName:'',R:null,range:'low'};
+function opts(){const o={};ids.forEach(i=>o[i]=+$('#'+i).value);
+ ['nh','nf','nw','notch','addn'].forEach(i=>o[i]=$('#'+i).checked);
+ o.mains=+document.querySelector('[name=mains]:checked').value;o.meth=document.querySelector('[name=meth]:checked').value;return o}
+const fmtDB=v=>Number.isFinite(v)?v.toFixed(1)+' dB':'∞';
+const NAMES={noisy:'Noisy input',notch:'Notch only',ss:'Spectral subtraction',wf:'Wiener filter',nss:'Notch + spectral subtraction',nwf:'Notch + Wiener'};
+
+function labels(o){$('#o-snr').textContent=o.snr+' dB';$('#o-harm').textContent=o.harm+' ('+o.mains+'–'+o.mains*o.harm+' Hz)';$('#o-q').textContent=o.q;
+ $('#o-lead').textContent=o.lead+' ms';$('#o-alpha').textContent=o.alpha;$('#o-beta').textContent=o.beta.toFixed(3);$('#o-dd').textContent=o.dd.toFixed(3);
+ $('#o-gmin').textContent=o.gmin.toFixed(2)+' ('+(20*Math.log10(o.gmin)).toFixed(0)+' dB)';
+ $('#ssbox').hidden=o.meth!=='ss';$('#wfbox').hidden=o.meth!=='wf';$('#lead').closest('.fld').classList.toggle('dim',o.meth==='none')}
+
+function build(){const o=opts();labels(o);save(o);$('#err').textContent='';
+ if(!o.nh&&!o.nf&&!o.nw){$('#nh').checked=true;o.nh=true}
+ let clean=null,noisy;const fileMode=S.src==='file'&&S.file,pianoMode=S.src==='piano'&&S.piano;
+ $('#filebox').hidden=S.src!=='file';
+ if(S.src==='file'&&!S.file){$('#find').textContent='Choose an audio file on the left. Until then the piano sample is shown.'}
+ if(pianoMode){clean=S.piano.clean;noisy=S.piano.noisy}else if(fileMode){if(o.addn){clean=S.filePad;noisy=mix(clean,o)}else noisy=S.file}else if(S.piano){clean=S.piano.clean;noisy=S.piano.noisy}else return;
+ $('#nbox').classList.toggle('dim',!fileMode||!o.addn);$('#pnote').hidden=!!fileMode;$('#nbox').hidden=!fileMode;
+ const xn=notch(noisy,o),V={noisy,notch:xn,ss:specSub(noisy,o),wf:wiener(noisy,o),nss:specSub(xn,o),nwf:wiener(xn,o)};
+ const key=o.meth==='none'?(o.notch?'notch':'noisy'):(o.notch?'n':'')+o.meth;
+ const sn={};for(const k in V)sn[k]=clean?snrTrue(clean,V[k]):snrEst(V[k],o.lead);
+ const out=V[key],diff=new Float32Array(noisy.length);for(let i=0;i<diff.length;i++)diff[i]=noisy[i]-out[i];
+ S.R={o,clean,noisy,out,diff,V,key,sn,est:!clean};
+ $('#srcname').textContent=(pianoMode||!fileMode)?'Piano sample with 50 Hz hum, fan rumble and hiss already mixed in (5 dB SNR)':S.fileName+(o.addn?' with synthetic noise':' as recorded');
+ $('#refcard').hidden=!clean;$('#outname').textContent='Cleaned: '+NAMES[key];
+ const est=clean?'':' (estimated)';$('#lin').textContent='Input SNR'+est;$('#lout').textContent='Output SNR'+est;
+ $('#sin').textContent=fmtDB(sn.noisy);$('#sout').textContent=fmtDB(sn[key]);const g=sn[key]-sn.noisy;$('#sgain').textContent=(g>=0?'+':'')+g.toFixed(1)+' dB';
+ if(!(S.src==='file'&&!S.file))$('#find').textContent=key==='noisy'?'Turn on the notch filter or pick a method to start cleaning.':`${NAMES[key]} ${g>=0?'raises':'lowers'} the SNR by ${Math.abs(g).toFixed(1)} dB, from ${fmtDB(sn.noisy)} to ${fmtDB(sn[key])}.`;
+ bars();specs();nresp();spectrum()}
+
+function bars(){const{sn,key,est}=S.R,ks=Object.keys(NAMES),vals=ks.map(k=>sn[k]).filter(Number.isFinite),lo=Math.min(...vals)-3,hi=Math.max(...vals);
+ const best=ks.reduce((a,b)=>sn[b]>sn[a]?b:a);
+ $('#cmpt').textContent=`Best here: ${NAMES[best]}, ${fmtDB(sn[best])}`;
+ $('#cmpn').textContent=(est?'Estimated SNR':'SNR')+' of every combination on the current signal and settings. Your current choice is highlighted; click a row to use it.';
+ $('#bars').innerHTML=ks.map(k=>`<div class="row${k===key?' sel':''}" data-k="${k}" role="button" tabindex="0"><span>${NAMES[k]}</span><i style="width:${Math.max(2,(sn[k]-lo)/((hi-lo)||1)*100)}%"></i><b>${fmtDB(sn[k])}</b></div>`).join('')}
+
+const CMAP=[[0,[10,10,12]],[.35,[96,22,10]],[.65,[255,79,0]],[.85,[255,196,70]],[1,[255,250,232]]];
+function cmap(t){t=Math.max(0,Math.min(1,t));for(let i=1;i<CMAP.length;i++)if(t<=CMAP[i][0]){const[a,A]=CMAP[i-1],[b,B]=CMAP[i],u=(t-a)/(b-a);return A.map((v,j)=>v+(B[j]-v)*u)}return CMAP[4][1]}
+const LUT=Array.from({length:256},(_,i)=>cmap(i/255));
+function specOf(x){const St=stft(x),F=St.fr.length,B=N/2,d=new Float32Array(F*B);let mx=-1e9;
+ St.fr.forEach(([re,im],f)=>{for(let k=0;k<B;k++){const v=10*Math.log10(re[k]*re[k]+im[k]*im[k]+1e-12);d[f*B+k]=v;if(v>mx)mx=v}});return{d,F,B,mx}}
+let SP={};
+function specs(){const R=S.R;SP={noisy:specOf(R.noisy),out:specOf(R.out)};if(R.clean)SP.clean=specOf(R.clean);SP.top=SP.noisy.mx;drawAll()}
+function drawSpec(cv,sp){const dpr=devicePixelRatio||1,W=cv.clientWidth,Hh=cv.clientHeight;if(!W)return;cv.width=W*dpr;cv.height=Hh*dpr;
+ const c=cv.getContext('2d'),img=new ImageData(sp.F,sp.B),top=SP.top,rg=75;
+ for(let f=0;f<sp.F;f++)for(let k=0;k<sp.B;k++){const col=LUT[Math.max(0,Math.min(255,Math.round((sp.d[f*sp.B+k]-top+rg)/rg*255)))],p=((sp.B-1-k)*sp.F+f)*4;img.data[p]=col[0];img.data[p+1]=col[1];img.data[p+2]=col[2];img.data[p+3]=255}
+ const off=document.createElement('canvas');off.width=sp.F;off.height=sp.B;off.getContext('2d').putImageData(img,0,0);
+ c.imageSmoothingEnabled=true;c.drawImage(off,0,0,cv.width,cv.height);
+ c.font=`${12*dpr}px Geist,system-ui,sans-serif`;c.fillStyle='rgba(255,255,255,.8)';
+ for(let kz=0;kz<=8;kz+=2){const y=cv.height*(1-kz/8);c.fillText(kz+' kHz',6*dpr,Math.min(cv.height-5*dpr,Math.max(13*dpr,y-4*dpr)))}
+ const dur=S.R.noisy.length/FS;c.textAlign='right';c.fillText(dur.toFixed(1)+' s',cv.width-6*dpr,cv.height-5*dpr)}
+function drawWave(cv,x,col){const dpr=devicePixelRatio||1,W=cv.clientWidth,Hh=cv.clientHeight;if(!W)return;cv.width=W*dpr;cv.height=Hh*dpr;
+ const c=cv.getContext('2d'),w=cv.width,h=cv.height,per=x.length/w;let mx=0;for(const v of S.R.noisy)mx=Math.max(mx,Math.abs(v));
+ c.fillStyle=col;for(let i=0;i<w;i++){let lo=0,hi=0;const a=Math.floor(i*per),b=Math.min(x.length,Math.floor((i+1)*per)+1);for(let j=a;j<b;j++){const v=x[j];if(v<lo)lo=v;if(v>hi)hi=v}
+  const y0=h/2-hi/mx*h/2,y1=h/2-lo/mx*h/2;c.fillRect(i,y0,1,Math.max(1,y1-y0))}}
+function drawAll(){if(!S.R)return;const ink=getComputedStyle(document.body).color,acc=getComputedStyle($('#sout')).color;
+ drawSpec($('#c-noisy'),SP.noisy);drawSpec($('#c-out'),SP.out);drawWave($('#w-noisy'),S.R.noisy,ink);drawWave($('#w-out'),S.R.out,acc);
+ if(S.R.clean){drawSpec($('#c-clean'),SP.clean);drawWave($('#w-clean'),S.R.clean,ink)}}
+
+function chart(svg,ser,x0,x1,y0,y1,xt,yt,xf,marks){const W=svg.clientWidth,Ht=svg.clientHeight;if(!W)return;svg.setAttribute('viewBox',`0 0 ${W} ${Ht}`);
+ const pl=44,pr=W<520?70:96,pt=10,pb=28,X=x=>pl+(x-x0)/(x1-x0)*(W-pl-pr),Y=y=>pt+(1-(y-y0)/(y1-y0))*(Ht-pt-pb);let s='';
+ for(let y=Math.ceil(y0/yt)*yt;y<=y1;y+=yt)s+=`<line class="gl" x1="${pl}" x2="${W-pr}" y1="${Y(y)}" y2="${Y(y)}"/><text x="${pl-6}" y="${Y(y)+4}" text-anchor="end">${y}</text>`;
+ for(let x=x0;x<=x1+1e-9;x+=xt)s+=`<text x="${X(x)}" y="${Ht-8}" text-anchor="middle">${xf(x)}</text>`;
+ (marks||[]).forEach(m=>{s+=`<line x1="${X(m.x)}" x2="${X(m.x)}" y1="${pt}" y2="${Ht-pb}" style="stroke:var(--acc);stroke-dasharray:2 4;opacity:.6"/>`;if(m.t)s+=`<text x="${X(m.x)+4}" y="${pt+12}" style="fill:var(--acc)">${m.t}</text>`});
+ const labs=[];
+ for(const q of ser){const pts=q.pts.filter(p=>p[0]>=x0&&p[0]<=x1);if(!pts.length)continue;
+  s+=`<path stroke="${q.col}"${q.dash?' stroke-dasharray="5 4"':''}${q.w?` stroke-width="${q.w}"`:''} d="${pts.map((p,i)=>(i?'L':'M')+X(p[0]).toFixed(1)+' '+Y(Math.max(y0,Math.min(y1,p[1]))).toFixed(1)).join('')}"/>`;
+  const l=pts[pts.length-1];labs.push({y:Y(Math.max(y0,Math.min(y1,l[1])))+4,col:q.col,t:q.name})}
+ labs.sort((a,b)=>a.y-b.y);for(let i=1;i<labs.length;i++)if(labs[i].y-labs[i-1].y<15)labs[i].y=labs[i-1].y+15;
+ s+=labs.map(l=>`<text x="${W-pr+6}" y="${l.y}" style="fill:${l.col};font-weight:500">${l.t}</text>`).join('');svg.innerHTML=s}
+
+function nresp(){const o=S.R.o,svg=$('#nresp'),pts=[];for(let f=0;f<=500;f+=0.5){let db=0;if(o.notch)for(let h=1;h<=o.harm;h++){const fh=o.mains*h;if(fh>=FS/2)break;db+=2*20*Math.log10(magH(notchC(fh,o.q),f)+1e-9)}pts.push([f,Math.max(-60,db)])}
+ chart(svg,[{pts,col:'var(--acc)',name:o.notch?'gain':'off'}],0,500,-60,5,20,100,x=>x+' Hz');svg.classList.toggle('dim',!o.notch)}
+
+function welch(x,n=4096){const fft=getFFT(n),w=Float64Array.from({length:n},(_,i)=>0.5-0.5*Math.cos(2*Math.PI*i/n)),P=new Float64Array(n/2+1);let c=0;
+ for(let s=0;s+n<=x.length;s+=n/2){const re=new Float64Array(n),im=new Float64Array(n);for(let i=0;i<n;i++)re[i]=x[s+i]*w[i];fft(re,im);for(let k=0;k<=n/2;k++)P[k]+=re[k]*re[k]+im[k]*im[k];c++}
+ return Array.from(P,(v,k)=>[k*FS/n,10*Math.log10(v/Math.max(c,1)+1e-12)])}
+let WL=null;
+function spectrum(){const R=S.R;WL={noisy:welch(R.noisy),out:welch(R.out),clean:R.clean?welch(R.clean):null};drawSpectrum()}
+function drawSpectrum(){if(!WL)return;const low=S.range==='low',x1=low?600:8000;
+ const ser=[{pts:WL.noisy,col:'var(--mut)',name:'Noisy'},{pts:WL.out,col:'var(--acc)',name:'Cleaned',w:2.5}];if(WL.clean)ser.unshift({pts:WL.clean,col:'var(--ref)',name:'Clean',dash:1});
+ let mx=-1e9;ser.forEach(q=>q.pts.forEach(p=>{if(p[0]<=x1&&p[1]>mx)mx=p[1]}));const y1=Math.ceil(mx/10)*10+5,y0=y1-80;
+ const marks=low?Array.from({length:Math.floor(600/S.R.o.mains)},(_,i)=>({x:S.R.o.mains*(i+1),t:i?'':S.R.o.mains+' Hz'})):[];
+ chart($('#spec'),ser,0,x1,y0,y1,20,low?100:1000,x=>low?x+' Hz':x/1000+'k',marks);
+ $('#r-low').setAttribute('aria-pressed',low);$('#r-full').setAttribute('aria-pressed',!low)}
+
+let AC=null,SRC=null,PB=null;
+function play(which,btn){if(!S.R)return;try{AC=AC||new (window.AudioContext||window.webkitAudioContext)();AC.resume&&AC.resume()}catch(e){$('#err').textContent='Audio playback is not available here.';return}
+ if(SRC){try{SRC.stop()}catch(e){}SRC=null;const same=PB===btn;PB&&(PB.classList.remove('go'),PB.textContent=PB.dataset.t);PB=null;if(same)return}
+ const x=which==='out'?S.R.out:which==='diff'?S.R.diff:which==='clean'?S.R.clean:S.R.noisy;if(!x)return;
+ let mx=0;for(const v of S.R.noisy)mx=Math.max(mx,Math.abs(v));const g=0.9/(mx||1),buf=AC.createBuffer(1,x.length,FS),ch=buf.getChannelData(0);for(let i=0;i<x.length;i++)ch[i]=x[i]*g;
+ SRC=AC.createBufferSource();SRC.buffer=buf;SRC.connect(AC.destination);SRC.start();PB=btn;btn.dataset.t=btn.dataset.t||btn.textContent;btn.textContent='Stop';btn.classList.add('go');
+ const me=SRC;SRC.onended=()=>{if(SRC===me){SRC=null;if(PB){PB.classList.remove('go');PB.textContent=PB.dataset.t;PB=null}}}}
+document.querySelectorAll('[data-play]').forEach(b=>{b.dataset.t=b.textContent;b.addEventListener('click',()=>play(b.dataset.play,b))});
+
+async function loadFile(f){$('#err').textContent='';$('#find').textContent='Decoding '+f.name+'…';
+ try{const ab=await f.arrayBuffer(),dc=new OfflineAudioContext(1,1,44100),buf=await new Promise((ok,no)=>{const p=dc.decodeAudioData(ab,ok,no);if(p&&p.then)p.then(ok,no)});
+  const dur=Math.min(20,buf.duration),oc=new OfflineAudioContext(1,Math.ceil(dur*FS),FS),s=oc.createBufferSource();s.buffer=buf;s.connect(oc.destination);s.start();
+  const r=await oc.startRendering(),x=Float32Array.from(r.getChannelData(0));let m=0;for(const v of x)m=Math.max(m,Math.abs(v));if(m>0)for(let i=0;i<x.length;i++)x[i]*=0.6/m;
+  S.file=x;S.fileName=f.name;S.filePad=new Float32Array(PAD+x.length);S.filePad.set(x,PAD);build()}
+ catch(e){$('#err').textContent='Could not read that file. Try a WAV or MP3.';build()}}
+
+function pcm(ab){const v=new DataView(ab);let p=12;while(p<v.byteLength-8){const id=String.fromCharCode(v.getUint8(p),v.getUint8(p+1),v.getUint8(p+2),v.getUint8(p+3)),sz=v.getUint32(p+4,true);
+  if(id==='data'){const n=sz>>1,x=new Float32Array(n);for(let i=0;i<n;i++)x[i]=v.getInt16(p+8+2*i,true)/32767;return x}p+=8+sz+(sz&1)}throw new Error('no data')}
+async function loadPiano(){try{const[a,b]=await Promise.all(['piano_noisy.wav','piano_clean.wav'].map(u=>fetch(u).then(r=>{if(!r.ok)throw 0;return r.arrayBuffer()})));
+  S.piano={noisy:pcm(a),clean:pcm(b)}}catch(e){$('#err').textContent='The piano sample could not load. Choose your own audio file instead.';$('#find').textContent=''}build()}
+const save=o=>{try{localStorage.setItem('nrlab',JSON.stringify({...o,src:S.src}))}catch(e){}};
+try{const d=JSON.parse(localStorage.getItem('nrlab')||'null');if(d){ids.forEach(i=>{if(d[i]!=null)$('#'+i).value=d[i]});['nh','nf','nw','notch','addn'].forEach(i=>{if(d[i]!=null)$('#'+i).checked=d[i]});
+ const m=document.querySelector(`[name=mains][value="${d.mains}"]`);if(m)m.checked=true;const t=document.querySelector(`[name=meth][value="${d.meth}"]`);if(t)t.checked=true}}catch(e){}
+
+let deb=0;const later=()=>{clearTimeout(deb);deb=setTimeout(build,120)};
+document.querySelector('aside').addEventListener('input',e=>{if(e.target.id==='file'||e.target.id==='src')return;labels(opts());later()});
+$('#src').addEventListener('change',e=>{S.src=e.target.value;build()});
+$('#file').addEventListener('change',e=>{const f=e.target.files[0];if(f)loadFile(f)});
+$('#bars').addEventListener('click',e=>{const r=e.target.closest('.row');if(!r)return;const k=r.dataset.k;$('#notch').checked=k[0]==='n'&&k!=='noisy';
+ const m=k.replace(/^n(?=ss|wf)/,'');document.querySelector(`[name=meth][value="${m==='notch'||m==='noisy'?'none':m}"]`).checked=true;build()});
+$('#bars').addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.closest('.row')){e.preventDefault();e.target.click()}});
+$('#r-low').addEventListener('click',()=>{S.range='low';drawSpectrum()});$('#r-full').addEventListener('click',()=>{S.range='full';drawSpectrum()});
+const ro=new ResizeObserver(()=>{drawAll();drawSpectrum();if(S.R)nresp()});ro.observe(document.querySelector('main'));ro.observe($('#spec'));
+$('#find').textContent='Loading the piano sample…';loadPiano();
+}
+</script>
+</body></html>
